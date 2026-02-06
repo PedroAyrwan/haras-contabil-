@@ -1,0 +1,689 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Haras Contábil</title>
+    
+    <link rel="icon" type="image/png" href="logoharas.png">
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#1e3a8a">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Haras Contábil">
+
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        slate: { 800: '#1e293b', 900: '#0f172a', 950: '#020617' }
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        body { background-color: #020617; color: #f1f5f9; }
+        .animate-fade-in { animation: fadeIn 0.3s ease-in-out; }
+        .hidden-view { display: none; }
+        input[type="date"] { color-scheme: dark; }
+        
+        .active-type { background-color: #2563eb; color: white; border-color: #2563eb; }
+        .inactive-type { background-color: #1e293b; color: #94a3b8; border-color: #334155; }
+
+        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+        .modal-enter { animation: slideUp 0.3s ease-out forwards; }
+        @keyframes slideUp { from { transform: translateY(100%); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+    </style>
+</head>
+<body class="font-sans min-h-screen pb-24 md:pb-8">
+
+    <input type="file" id="upload-input" class="hidden" accept="image/*,application/pdf">
+
+    <div id="loading-overlay" class="hidden fixed inset-0 bg-black/80 z-[70] flex flex-col items-center justify-center text-white backdrop-blur-sm">
+        <div class="w-12 h-12 border-4 border-blue-500 border-t-transparent rounded-full animate-spin mb-4"></div>
+        <p class="font-bold animate-pulse">Processando...</p>
+    </div>
+
+    <div id="folder-modal" class="hidden fixed inset-0 z-[60] flex items-end sm:items-center justify-center">
+        <div class="absolute inset-0 bg-black/80 backdrop-blur-sm transition-opacity" onclick="closeFolderModal()"></div>
+        <div class="bg-slate-900 w-full sm:w-96 rounded-t-3xl sm:rounded-2xl border-t sm:border border-slate-700 p-6 relative z-10 modal-enter shadow-2xl h-[70vh] sm:h-auto flex flex-col">
+            <div class="flex justify-between items-center mb-4">
+                <h3 class="text-xl font-bold text-white flex items-center gap-2"><i data-lucide="folder-open" class="text-blue-500"></i> Selecionar Pasta</h3>
+                <button onclick="closeFolderModal()" class="p-2 hover:bg-slate-800 rounded-full text-slate-400"><i data-lucide="x" class="w-6 h-6"></i></button>
+            </div>
+            <div id="modal-folders-list" class="space-y-2 flex-1 overflow-y-auto pr-1 mb-4"></div>
+            <div class="pt-4 border-t border-slate-800 shrink-0">
+                <button onclick="createNewFolder()" class="w-full py-3 bg-slate-800 border border-slate-700 hover:bg-slate-700 text-blue-400 font-bold rounded-xl flex items-center justify-center gap-2 transition">
+                    <i data-lucide="plus-circle" class="w-5 h-5"></i> Criar Nova Pasta
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <header class="bg-blue-900/90 backdrop-blur-md text-white p-4 shadow-lg sticky top-0 z-20 border-b border-blue-800">
+        <div class="max-w-5xl mx-auto flex items-center justify-between">
+            <div class="flex items-center space-x-3">
+                <img src="logoharas.png" alt="Logo Haras" class="w-14 h-14 md:w-24 md:h-24 object-contain transition-all duration-300">
+                
+                <div>
+                    <h1 class="text-lg md:text-2xl font-bold leading-tight">Haras Contábil</h1>
+                    <span id="connection-status" class="text-[10px] uppercase font-bold tracking-wider text-red-400 bg-red-900/30 px-2 py-0.5 rounded">Desconectado</span>
+                </div>
+            </div>
+            <nav class="hidden md:flex space-x-1">
+                <button onclick="switchTab('dashboard')" id="btn-desk-dashboard" class="nav-btn flex items-center space-x-2 px-4 py-2 rounded-lg transition font-medium bg-slate-950 text-white shadow-inner border border-slate-800">
+                    <i data-lucide="layout-dashboard" class="w-4 h-4"></i><span>Resumo</span>
+                </button>
+                <button onclick="switchTab('new')" id="btn-desk-new" class="nav-btn flex items-center space-x-2 px-4 py-2 rounded-lg transition font-medium text-slate-300 hover:bg-blue-800/50 hover:text-white">
+                    <i data-lucide="plus-circle" class="w-4 h-4"></i><span>Lançar Conta</span>
+                </button>
+                <button onclick="switchTab('list')" id="btn-desk-list" class="nav-btn flex items-center space-x-2 px-4 py-2 rounded-lg transition font-medium text-slate-300 hover:bg-blue-800/50 hover:text-white">
+                    <i data-lucide="list" class="w-4 h-4"></i><span>Listagem</span>
+                </button>
+            </nav>
+        </div>
+    </header>
+
+    <div id="config-warning" class="hidden max-w-5xl mx-auto p-4">
+        <div class="bg-yellow-900/20 border border-yellow-700 text-yellow-200 p-4 rounded-xl flex items-center space-x-3">
+            <i data-lucide="alert-triangle" class="w-6 h-6"></i>
+            <div>
+                <p class="font-bold">Supabase não configurado!</p>
+                <p class="text-sm">Edite o código e verifique as credenciais.</p>
+            </div>
+        </div>
+    </div>
+
+    <div class="md:hidden fixed bottom-0 left-0 right-0 bg-slate-900 border-t border-slate-800 flex justify-around p-3 z-50">
+        <button onclick="switchTab('dashboard')" id="btn-mob-dashboard" class="mob-btn flex flex-col items-center justify-center w-full p-2 rounded-xl transition text-blue-400 bg-slate-800">
+            <i data-lucide="layout-dashboard" class="mb-1 w-5 h-5"></i><span class="text-[10px] font-bold uppercase tracking-wide">Resumo</span>
+        </button>
+        <button onclick="switchTab('new')" id="btn-mob-new" class="mob-btn flex flex-col items-center justify-center w-full p-2 rounded-xl transition text-slate-500 hover:text-slate-300">
+            <i data-lucide="plus-circle" class="mb-1 w-5 h-5"></i><span class="text-[10px] font-bold uppercase tracking-wide">Nova Conta</span>
+        </button>
+        <button onclick="switchTab('list')" id="btn-mob-list" class="mob-btn flex flex-col items-center justify-center w-full p-2 rounded-xl transition text-slate-500 hover:text-slate-300">
+            <i data-lucide="list" class="mb-1 w-5 h-5"></i><span class="text-[10px] font-bold uppercase tracking-wide">Lista</span>
+        </button>
+    </div>
+
+    <main class="max-w-xl mx-auto p-4">
+        
+        <div id="view-dashboard" class="view-section animate-fade-in space-y-6">
+            <div class="bg-gradient-to-br from-blue-800 to-blue-950 text-white rounded-2xl p-6 shadow-xl relative overflow-hidden border border-blue-700/50">
+                <div class="relative z-10">
+                    <div class="flex justify-between items-start mb-2">
+                        <p class="text-blue-200 font-medium text-lg">Resumo de <span id="current-month-name">Mês</span></p>
+                        <span class="bg-blue-950/50 text-xs px-2 py-1 rounded text-blue-200 border border-blue-500/30">Mês Atual</span>
+                    </div>
+                    <h2 class="text-4xl font-bold mb-1" id="dash-month-total">R$ 0,00</h2>
+                    <p class="text-sm text-blue-300 mb-6 opacity-80">Total de compromissos no mês</p>
+                    <div class="space-y-2">
+                        <div class="flex justify-between text-sm font-medium text-blue-100">
+                            <span>Já pago: <span id="dash-month-paid">R$ 0,00</span></span>
+                            <span>Resta: <span id="dash-month-pending">R$ 0,00</span></span>
+                        </div>
+                        <div class="w-full bg-black/40 rounded-full h-3 overflow-hidden backdrop-blur-sm border border-white/10">
+                            <div id="dash-progress-bar" class="bg-blue-400 h-full rounded-full transition-all duration-700 shadow-[0_0_10px_rgba(96,165,250,0.5)]" style="width: 0%"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="grid grid-cols-2 gap-4">
+                <div class="bg-slate-900 rounded-xl shadow-sm border border-blue-950/10 p-4 border-l-4 border-l-blue-500">
+                    <div class="flex justify-between items-start mb-2">
+                        <p class="text-sm font-bold text-slate-400 uppercase tracking-wide">A Pagar (Mês)</p>
+                        <div class="p-1.5 rounded-lg bg-blue-900/30"><i data-lucide="calendar" class="w-5 h-5 text-blue-400"></i></div>
+                    </div>
+                    <p class="text-2xl font-bold text-slate-200" id="dash-card-pending">R$ 0,00</p>
+                </div>
+                <div class="bg-slate-900 rounded-xl shadow-sm border border-red-950/10 p-4 border-l-4 border-l-red-500">
+                    <div class="flex justify-between items-start mb-2">
+                        <p class="text-sm font-bold text-slate-400 uppercase tracking-wide">Atrasado (Geral)</p>
+                        <div class="p-1.5 rounded-lg bg-red-900/30"><i data-lucide="alert-triangle" class="w-5 h-5 text-red-400"></i></div>
+                    </div>
+                    <p class="text-2xl font-bold text-red-400" id="dash-card-overdue">R$ 0,00</p>
+                </div>
+            </div>
+            <div id="alert-box" class="hidden bg-red-950/30 border border-red-900/50 rounded-xl p-4 flex items-start space-x-3 animate-pulse">
+                <div class="p-2 bg-red-900/50 rounded-full text-red-400 mt-1"><i data-lucide="alert-triangle" class="w-5 h-5"></i></div>
+                <div>
+                    <h4 class="font-bold text-red-200">Atenção Necessária</h4>
+                    <p class="text-sm text-red-300/80 mt-1">Você tem <strong id="alert-value">R$ 0,00</strong> em atraso acumulado de meses anteriores.</p>
+                </div>
+            </div>
+        </div>
+
+        <div id="view-new" class="view-section hidden-view animate-fade-in">
+            <h2 class="text-2xl font-bold text-slate-100 mb-6">Cadastrar Conta</h2>
+            <div class="bg-slate-900 rounded-xl shadow-sm border border-slate-800 p-6">
+                <form id="form-new-expense" class="space-y-6">
+                    <div>
+                        <label class="block text-xs font-bold text-slate-500 mb-2 uppercase tracking-wide">Tipo de Pagamento</label>
+                        <div class="grid grid-cols-2 gap-3">
+                            <button type="button" onclick="setExpenseType('installments')" id="btn-type-installments" class="py-3 rounded-xl border font-bold transition active-type">Parcelado</button>
+                            <button type="button" onclick="setExpenseType('fixed')" id="btn-type-fixed" class="py-3 rounded-xl border font-bold transition inactive-type">Fixa (Recorrente)</button>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-slate-500 mb-2 uppercase tracking-wide">Pasta / Categoria</label>
+                        <button type="button" onclick="openFolderModal()" id="btn-open-folder-modal" class="w-full p-4 bg-slate-800 border border-slate-700 rounded-xl flex items-center justify-between hover:bg-slate-700 transition group">
+                            <span id="folder-btn-text" class="text-slate-400 font-medium">Nenhuma (Geral)</span>
+                            <div class="bg-slate-900 p-2 rounded-lg text-slate-500 group-hover:text-blue-400 transition"><i data-lucide="folder-open" class="w-5 h-5"></i></div>
+                        </button>
+                        <input type="hidden" id="selected-folder-id" value="">
+                    </div>
+                    <div class="space-y-4">
+                        <div>
+                            <label class="block text-xs font-bold text-slate-500 mb-1 uppercase tracking-wide">Descrição</label>
+                            <input required id="new-desc" type="text" class="w-full p-4 bg-slate-800 border border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-lg text-white placeholder-slate-500" placeholder="Ex: Ração, Manutenção...">
+                        </div>
+                        <div class="grid grid-cols-2 gap-4">
+                            <div>
+                                <label id="label-value" class="block text-xs font-bold text-slate-500 mb-1 uppercase tracking-wide">Valor Total (R$)</label>
+                                <input required id="new-total" type="number" step="0.01" class="w-full p-4 bg-slate-800 border border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-lg font-mono text-white placeholder-slate-500" placeholder="0,00">
+                            </div>
+                            <div id="container-installments">
+                                <label class="block text-xs font-bold text-slate-500 mb-1 uppercase tracking-wide">Parcelas</label>
+                                <select id="new-installments" class="w-full p-4 bg-slate-800 border border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-lg text-white"></select>
+                            </div>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-slate-500 mb-1 uppercase tracking-wide">Data 1º Vencimento</label>
+                            <input required id="new-date" type="date" class="w-full p-4 bg-slate-800 border border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-lg text-white [color-scheme:dark]">
+                        </div>
+                    </div>
+                    <div id="calc-preview" class="hidden bg-slate-800 p-4 rounded-xl text-center border border-slate-700 mt-2">
+                        <p id="preview-text" class="text-sm text-slate-400">Valor aproximado por parcela</p>
+                        <p class="text-xl font-bold text-slate-100" id="calc-value">R$ 0,00</p>
+                    </div>
+                    <button type="submit" class="w-full py-4 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-lg shadow-blue-900/20 transition transform active:scale-95 mt-4 text-lg">Salvar Lançamento</button>
+                </form>
+            </div>
+        </div>
+
+        <div id="view-list" class="view-section hidden-view animate-fade-in">
+            <div class="relative mb-6">
+                <i data-lucide="search" class="absolute left-4 top-3.5 text-slate-500 w-5 h-5"></i>
+                <input id="search-input" type="text" placeholder="Buscar conta..." class="w-full pl-12 p-3 bg-slate-900 border border-slate-800 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none shadow-sm text-white placeholder-slate-600">
+            </div>
+            <div id="expenses-list" class="space-y-4"></div>
+            <div id="empty-state" class="hidden text-center py-16 opacity-50">
+                <i data-lucide="folder-open" class="mx-auto mb-2 text-slate-600 w-12 h-12"></i>
+                <p class="text-slate-500">Nenhuma conta encontrada.</p>
+            </div>
+        </div>
+    </main>
+
+    <script>
+        // --- REGISTRO DO PWA (Service Worker) ---
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+                navigator.serviceWorker.register('./sw.js').then(registration => {
+                    console.log('SW registrado com sucesso:', registration.scope);
+                }, err => {
+                    console.log('Falha ao registrar SW:', err);
+                });
+            });
+        }
+
+        const SUPABASE_URL = 'https://api.r2gestaopublica.com.br'; 
+        const SUPABASE_KEY = 'eyJhbGciOiAiSFMyNTYiLCAidHlwIjogIkpXVCJ9.eyJyb2xlIjogImFub24iLCAiaXNzIjogInN1cGFiYXNlLWRlbW8iLCAiaWF0IjogMTcwMDAwMDAwMCwgImV4cCI6IDQ4NTQzMzYwMDB9.e7EBkeVKaoEN6gq2aVL02j2OvskczjJ3-NdUyprUOM0';
+
+        let _supabase = null;
+        let isConfigured = false;
+        let pendingUpload = { expenseId: null, instId: null };
+        let currentExpenseType = 'installments'; 
+        let folders = []; 
+
+        if (SUPABASE_URL && SUPABASE_KEY && window.supabase) {
+            try {
+                _supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { db: { schema: 'haras_contabil' } });
+                isConfigured = true;
+                const statusEl = document.getElementById('connection-status');
+                statusEl.textContent = 'Haras Contábil';
+                statusEl.classList.replace('text-red-400', 'text-green-400');
+                statusEl.classList.replace('bg-red-900/30', 'bg-green-900/30');
+            } catch (error) { console.error("Erro Supabase:", error); }
+        } else { document.getElementById('config-warning').classList.remove('hidden'); }
+
+        let state = { 
+            activeTab: 'dashboard', 
+            expenses: [], 
+            editingId: null, 
+            searchTerm: '',
+            openFolders: new Set()
+        };
+
+        document.addEventListener('DOMContentLoaded', () => { loadFolders(); loadData(); initApp(); });
+
+        async function loadFolders() {
+            if (!isConfigured) return;
+            const { data, error } = await _supabase.from('folders').select('*').order('name');
+            if (!error && data) { folders = data; renderFoldersInModal(); }
+        }
+
+        function openFolderModal() { document.getElementById('folder-modal').classList.remove('hidden'); }
+        function closeFolderModal() { document.getElementById('folder-modal').classList.add('hidden'); }
+
+        function renderFoldersInModal() {
+            const list = document.getElementById('modal-folders-list');
+            list.innerHTML = '';
+            list.innerHTML += `
+                <button onclick="selectFolder(null, 'Nenhuma (Geral)')" class="w-full p-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 flex items-center justify-between group transition">
+                    <div class="flex items-center gap-3"><div class="p-2 bg-slate-900 rounded-lg text-slate-500 group-hover:text-blue-400"><i data-lucide="layers" class="w-5 h-5"></i></div><span class="font-bold text-slate-300">Nenhuma (Geral)</span></div>
+                </button>
+            `;
+            folders.forEach(f => {
+                list.innerHTML += `
+                    <button onclick="selectFolder('${f.id}', '${f.name}')" class="w-full p-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 flex items-center justify-between group transition">
+                        <div class="flex items-center gap-3"><div class="p-2 bg-slate-900 rounded-lg text-blue-500"><i data-lucide="folder" class="w-5 h-5"></i></div><span class="font-bold text-white">${f.name}</span></div>
+                        <i data-lucide="chevron-right" class="w-5 h-5 text-slate-600 group-hover:text-white"></i>
+                    </button>
+                `;
+            });
+            lucide.createIcons();
+        }
+
+        function selectFolder(id, name) {
+            document.getElementById('selected-folder-id').value = id || "";
+            document.getElementById('folder-btn-text').textContent = name;
+            const btn = document.getElementById('btn-open-folder-modal');
+            if (id) {
+                btn.className = "w-full p-4 bg-blue-900/20 border border-blue-500 rounded-xl flex items-center justify-between hover:bg-blue-900/30 transition group";
+                document.getElementById('folder-btn-text').className = "text-blue-200 font-bold";
+            } else {
+                btn.className = "w-full p-4 bg-slate-800 border border-slate-700 rounded-xl flex items-center justify-between hover:bg-slate-700 transition group";
+                document.getElementById('folder-btn-text').className = "text-slate-400 font-medium";
+            }
+            closeFolderModal();
+        }
+
+        async function createNewFolder() {
+            const name = prompt("Nome da nova pasta:");
+            if (name) {
+                const { data, error } = await _supabase.from('folders').insert([{ name }]).select();
+                if (!error && data) {
+                    folders.push(data[0]); folders.sort((a,b) => a.name.localeCompare(b.name));
+                    renderFoldersInModal(); selectFolder(data[0].id, data[0].name);
+                } else alert("Erro ao criar pasta.");
+            }
+        }
+
+        async function deleteFolder(id, event) {
+            if(event) event.stopPropagation();
+            if(confirm("Deseja realmente apagar esta pasta vazia?")) {
+                const { error } = await _supabase.from('folders').delete().eq('id', id);
+                if(!error) {
+                    folders = folders.filter(f => f.id != id);
+                    loadData(); 
+                    renderFoldersInModal();
+                } else {
+                    alert("Erro ao apagar pasta: " + error.message);
+                }
+            }
+        }
+
+        window.triggerPayment = function(expenseId, instId, event) {
+            if (event) event.stopPropagation(); 
+            const exp = state.expenses.find(e => e.id == expenseId);
+            const inst = exp.installments.find(i => i.id == instId); 
+            if (inst.paid) {
+                if(confirm("Remover pagamento e comprovante?")) updatePaymentStatus(expenseId, instId, false, null);
+            } else {
+                pendingUpload = { expenseId, instId };
+                document.getElementById('upload-input').click();
+            }
+        };
+
+        async function handleFileUpload(file) {
+            const { expenseId, instId } = pendingUpload;
+            if (!expenseId || !instId) return;
+            document.getElementById('loading-overlay').classList.remove('hidden');
+            try {
+                const fileName = `comprovantes/${expenseId}_${instId}_${Date.now()}.${file.name.split('.').pop()}`;
+                const { error: uploadError } = await _supabase.storage.from('comprovantes').upload(fileName, file);
+                if (uploadError) throw uploadError;
+                const { data: { publicUrl } } = _supabase.storage.from('comprovantes').getPublicUrl(fileName);
+                await updatePaymentStatus(expenseId, instId, true, publicUrl);
+            } catch (error) { alert("Erro upload: " + error.message); } 
+            finally { document.getElementById('loading-overlay').classList.add('hidden'); pendingUpload = { expenseId: null, instId: null }; }
+        }
+
+        async function updatePaymentStatus(expenseId, instId, isPaid, receiptUrl) {
+            const exp = state.expenses.find(e => e.id == expenseId);
+            const inst = exp.installments.find(i => i.id == instId);
+            inst.paid = isPaid; inst.receipt = receiptUrl;
+            if (!(await updateExpenseData(expenseId, { installments: exp.installments }))) {
+                inst.paid = !isPaid; inst.receipt = null; alert("Erro ao salvar.");
+            }
+            renderList(); renderDashboard();
+        }
+
+        async function loadData() {
+            if (!isConfigured) return;
+            const { data, error } = await _supabase.from('expenses').select('*').order('date', { ascending: false });
+            if (!error && data) {
+                state.expenses = data.map(item => ({
+                    id: item.id, description: item.description, totalValue: item.total_value,
+                    date: item.date, installments: item.installments, folder_id: item.folder_id 
+                }));
+                renderDashboard(); renderList();
+            }
+        }
+
+        async function createExpense(obj) {
+            if (!isConfigured) return null;
+            const { data, error } = await _supabase.from('expenses').insert([obj]).select();
+            if (!error && data) return { ...obj, id: data[0].id };
+            else { alert('Erro ao salvar: ' + (error?.message)); return null; }
+        }
+
+        async function updateExpenseData(id, updates) {
+            if (!isConfigured) return false;
+            const dbUpdates = {};
+            if (updates.description) dbUpdates.description = updates.description;
+            if (updates.totalValue) dbUpdates.total_value = updates.totalValue;
+            if (updates.installments) dbUpdates.installments = updates.installments;
+            const { error } = await _supabase.from('expenses').update(dbUpdates).eq('id', id);
+            return !error;
+        }
+
+        async function removeExpenseData(id) {
+            if (!isConfigured) return false;
+            const { error } = await _supabase.from('expenses').delete().eq('id', id);
+            return !error;
+        }
+
+        function initApp() {
+            const fileInput = document.getElementById('upload-input');
+            fileInput.addEventListener('change', async (e) => { if (e.target.files.length) await handleFileUpload(e.target.files[0]); e.target.value = ''; });
+
+            const select = document.getElementById('new-installments');
+            [1,2,3,4,5,6,7,8,9,10,12,18,24,36,48].forEach(n => {
+                const opt = document.createElement('option'); opt.value = n; opt.textContent = `${n}x`; select.appendChild(opt);
+            });
+
+            document.getElementById('form-new-expense').addEventListener('submit', handleAddExpense);
+            
+            window.setExpenseType = function(type) {
+                currentExpenseType = type;
+                const containerInst = document.getElementById('container-installments');
+                const labelValue = document.getElementById('label-value');
+                const previewText = document.getElementById('preview-text');
+                document.getElementById('btn-type-installments').className = type === 'installments' ? 'py-3 rounded-xl border font-bold transition active-type' : 'py-3 rounded-xl border font-bold transition active-type';
+                document.getElementById('btn-type-fixed').className = type === 'fixed' ? 'py-3 rounded-xl border font-bold transition active-type' : 'py-3 rounded-xl border font-bold transition inactive-type';
+                if (type === 'installments') {
+                    containerInst.classList.remove('invisible', 'opacity-0'); labelValue.textContent = "Valor Total (R$)"; previewText.textContent = "Valor aproximado por parcela";
+                } else {
+                    containerInst.classList.add('invisible', 'opacity-0'); labelValue.textContent = "Valor Mensal (R$)"; previewText.textContent = "Projeção (20 anos)";
+                }
+                document.getElementById('new-total').dispatchEvent(new Event('input'));
+            };
+
+            const updatePreview = () => {
+                const total = parseFloat(document.getElementById('new-total').value) || 0;
+                const count = parseInt(document.getElementById('new-installments').value) || 1;
+                const el = document.getElementById('calc-preview');
+                if (total > 0) {
+                    el.classList.remove('hidden');
+                    document.getElementById('calc-value').textContent = formatCurrency(currentExpenseType === 'installments' ? total / count : total);
+                } else el.classList.add('hidden');
+            };
+            document.getElementById('new-total').addEventListener('input', updatePreview);
+            document.getElementById('new-installments').addEventListener('change', updatePreview);
+            document.getElementById('search-input').addEventListener('input', (e) => { state.searchTerm = e.target.value.toLowerCase(); renderList(); });
+            switchTab('dashboard');
+        }
+
+        async function handleAddExpense(e) {
+            e.preventDefault();
+            const btn = e.target.querySelector('button[type="submit"]');
+            btn.textContent = "Salvando..."; btn.disabled = true;
+            const desc = document.getElementById('new-desc').value;
+            const inputValue = parseFloat(document.getElementById('new-total').value);
+            const firstDate = document.getElementById('new-date').value;
+            const folderId = document.getElementById('selected-folder-id').value;
+            let finalTotal = 0, count = 0, val = 0;
+            if (currentExpenseType === 'installments') { count = parseInt(document.getElementById('new-installments').value); finalTotal = inputValue; val = inputValue / count; } 
+            else { count = 240; val = inputValue; finalTotal = inputValue * 240; }
+            const installments = []; let currDate = new Date(firstDate);
+            for (let i = 1; i <= count; i++) {
+                installments.push({ id: Date.now()+i+Math.random(), number: i, value: val, dueDate: currDate.toISOString().substr(0, 10), paid: false, receipt: null });
+                currDate.setMonth(currDate.getMonth() + 1);
+            }
+            const newExpense = { description: desc + (currentExpenseType === 'fixed' ? ' (Fixa)' : ''), total_value: finalTotal, date: new Date().toISOString().substr(0,10), installments: installments, folder_id: folderId || null };
+            const created = await createExpense(newExpense);
+            if (created) {
+                state.expenses.unshift(created); e.target.reset(); selectFolder(null, 'Nenhuma (Geral)'); setExpenseType('installments'); document.getElementById('calc-preview').classList.add('hidden'); switchTab('list');
+            }
+            btn.textContent = "Salvar Lançamento"; btn.disabled = false;
+        }
+
+        window.switchTab = function(t) {
+            state.activeTab = t; document.querySelectorAll('.view-section').forEach(el => el.classList.add('hidden-view')); document.getElementById(`view-${t}`).classList.remove('hidden-view'); updateNavStyles(t); if (t === 'dashboard') renderDashboard(); if (t === 'list') renderList();
+        };
+
+        function updateNavStyles(t) {
+            document.querySelectorAll('.nav-btn').forEach(b => b.className = 'nav-btn flex items-center space-x-2 px-4 py-2 rounded-lg transition font-medium text-slate-300 hover:bg-blue-800/50 hover:text-white');
+            document.querySelectorAll('.mob-btn').forEach(b => b.className = 'mob-btn flex flex-col items-center justify-center w-full p-2 rounded-xl transition text-slate-500 hover:text-slate-300');
+            const d = document.getElementById(`btn-desk-${t}`), m = document.getElementById(`btn-mob-${t}`);
+            if(d) d.className = 'nav-btn flex items-center space-x-2 px-4 py-2 rounded-lg transition font-medium bg-slate-950 text-white shadow-inner border border-slate-800';
+            if(m) m.className = 'mob-btn flex flex-col items-center justify-center w-full p-2 rounded-xl transition text-blue-400 bg-slate-800';
+            lucide.createIcons();
+        }
+
+        function renderList() {
+            const listEl = document.getElementById('expenses-list');
+            const emptyEl = document.getElementById('empty-state');
+            const filtered = state.expenses.filter(e => e.description.toLowerCase().includes(state.searchTerm));
+            if (filtered.length === 0) { listEl.innerHTML = ''; emptyEl.classList.remove('hidden'); return; }
+            emptyEl.classList.add('hidden'); listEl.innerHTML = '';
+            const grouped = {};
+            folders.forEach(f => grouped[f.id] = { name: f.name, items: [] });
+            grouped['null'] = { name: 'Geral / Sem Pasta', items: [] };
+            filtered.forEach(exp => { const fid = exp.folder_id || 'null'; if(grouped[fid]) grouped[fid].items.push(exp); else grouped['null'].items.push(exp); });
+            for (const [key, group] of Object.entries(grouped)) {
+                if (group.items.length === 0 && key === 'null') continue;
+                
+                const trashBtn = (group.items.length === 0 && key !== 'null') 
+                    ? `<button onclick="deleteFolder('${key}', event)" class="p-2 text-red-500 hover:bg-red-900/20 rounded-full transition" title="Apagar pasta vazia"><i data-lucide="trash-2" class="w-4 h-4"></i></button>` 
+                    : '';
+
+                const isOpen = state.openFolders.has(key);
+                const hiddenClass = isOpen ? '' : 'hidden';
+                const rotateStyle = isOpen ? 'rotate(180deg)' : 'rotate(0deg)';
+
+                const folderHTML = `
+                    <div class="border border-slate-800 rounded-xl overflow-hidden mb-4">
+                        <div onclick="toggleFolder('${key}')" class="w-full flex items-center justify-between p-4 bg-slate-900 hover:bg-slate-800 transition cursor-pointer">
+                            <div class="flex items-center gap-3">
+                                <div class="p-2 bg-blue-900/30 rounded-lg text-blue-400"><i data-lucide="${key === 'null' ? 'layers' : 'folder'}" class="w-5 h-5"></i></div>
+                                <span class="font-bold text-slate-200">${group.name}</span>
+                                <span class="text-xs bg-slate-800 px-2 py-1 rounded text-slate-400 border border-slate-700">${group.items.length}</span>
+                            </div>
+                            <div class="flex items-center gap-2">${trashBtn}<i data-lucide="chevron-down" class="w-5 h-5 text-slate-500 transition-transform duration-300" id="icon-folder-${key}" style="transform: ${rotateStyle}"></i></div>
+                        </div>
+                        <div id="content-folder-${key}" class="${hiddenClass} bg-slate-950/50 p-2 space-y-2 border-t border-slate-800">${group.items.map(exp => state.editingId == exp.id ? renderEditForm(exp) : renderExpenseCard(exp)).join('')}</div>
+                    </div>`;
+                listEl.innerHTML += folderHTML;
+            }
+            lucide.createIcons();
+        }
+
+        window.toggleFolder = function(id) {
+            if (state.openFolders.has(id)) {
+                state.openFolders.delete(id);
+            } else {
+                state.openFolders.add(id);
+            }
+            const content = document.getElementById(`content-folder-${id}`);
+            const icon = document.getElementById(`icon-folder-${id}`);
+            if (content) {
+                if (state.openFolders.has(id)) {
+                    content.classList.remove('hidden');
+                    icon.style.transform = 'rotate(180deg)';
+                } else {
+                    content.classList.add('hidden');
+                    icon.style.transform = 'rotate(0deg)';
+                }
+            }
+        };
+
+        window.toggleDetails = function(id) {
+            const el = document.getElementById(`details-${id}`);
+            if (!el) return; 
+            const icon = document.querySelector(`.details-icon-${id}`);
+            if (el.classList.contains('hidden')) {
+                el.classList.remove('hidden');
+                if(icon) icon.style.transform = 'rotate(180deg)';
+            } else {
+                el.classList.add('hidden');
+                if(icon) icon.style.transform = 'rotate(0deg)';
+            }
+        };
+
+        window.startEdit = function(id, event) { if(event) event.stopPropagation(); state.editingId = id; renderList(); };
+        window.cancelEdit = function() { state.editingId = null; renderList(); };
+
+        window.saveEdit = async function(id) {
+            const desc = document.getElementById(`edit-desc-${id}`).value;
+            const total = parseFloat(document.getElementById(`edit-total-${id}`).value);
+            const count = parseInt(document.getElementById(`edit-count-${id}`).value);
+            const date = document.getElementById(`edit-date-${id}`).value;
+
+            const expIndex = state.expenses.findIndex(e => e.id == id);
+            const exp = state.expenses[expIndex];
+            
+            let updatedInstallments = [...exp.installments];
+            
+            if (count !== updatedInstallments.length) {
+                if (!confirm("Alterar o número de parcelas irá resetar os pagamentos e comprovantes. Continuar?")) return;
+                updatedInstallments = [];
+                let currDate = new Date(date);
+                const val = total / count;
+                for(let i=1; i<=count; i++) {
+                    updatedInstallments.push({ id: Date.now() + i + Math.random(), number: i, value: val, dueDate: currDate.toISOString().substr(0, 10), paid: false, receipt: null });
+                    currDate.setMonth(currDate.getMonth() + 1);
+                }
+            } else {
+                const val = total / count;
+                let currDate = new Date(date);
+                updatedInstallments.forEach((inst, idx) => {
+                    inst.value = val;
+                    let d = new Date(currDate);
+                    d.setMonth(d.getMonth() + idx);
+                    inst.dueDate = d.toISOString().substr(0, 10);
+                });
+            }
+
+            const success = await updateExpenseData(id, { description: desc, totalValue: total, installments: updatedInstallments });
+
+            if (success) {
+                state.editingId = null;
+                exp.description = desc; exp.totalValue = total; exp.installments = updatedInstallments;
+                renderList(); renderDashboard();
+            }
+        };
+
+        function renderExpenseCard(exp) {
+            const totalPaid = exp.installments.filter(i => i.paid).length;
+            const totalInst = exp.installments.length;
+            const progress = Math.round((totalPaid / totalInst) * 100);
+            const statusColor = totalPaid === totalInst ? 'bg-green-500' : 'bg-blue-500';
+            return `
+            <div class="bg-slate-900 rounded-xl border border-slate-800 border-l-4 ${totalPaid === totalInst ? 'border-l-green-500' : 'border-l-blue-500'} overflow-hidden">
+                <div class="p-3 cursor-pointer hover:bg-slate-800/50" onclick="toggleDetails('${exp.id}')">
+                    <div class="flex justify-between items-start">
+                        <div class="flex-1 pr-2">
+                            <h3 class="font-bold text-base text-slate-100 leading-tight">${exp.description}</h3>
+                            <p class="text-xs text-slate-400 mt-1">Total: <span class="text-slate-200">${formatCurrency(exp.totalValue)}</span></p>
+                        </div>
+                        <div class="text-right flex flex-col items-end gap-1">
+                            <div class="flex gap-1" onclick="event.stopPropagation()">
+                                <button onclick="startEdit('${exp.id}', event)" class="p-1.5 text-slate-500 hover:text-blue-400"><i data-lucide="pencil" class="w-3 h-3"></i></button>
+                                <button onclick="deleteExpense('${exp.id}')" class="p-1.5 text-slate-500 hover:text-red-400"><i data-lucide="trash-2" class="w-3 h-3"></i></button>
+                            </div>
+                            <span class="text-xs font-bold text-slate-300 bg-slate-800 px-2 py-0.5 rounded">${totalPaid}/${totalInst}</span>
+                        </div>
+                    </div>
+                    <div class="mt-2 flex items-center gap-2"><div class="flex-1 h-1.5 bg-slate-800 rounded-full overflow-hidden"><div class="h-full ${statusColor}" style="width: ${progress}%"></div></div></div>
+                </div>
+                <div id="details-${exp.id}" class="hidden bg-slate-950/30 border-t border-slate-800 p-2">${renderInstallments(exp)}</div>
+            </div>`;
+        }
+
+        function renderInstallments(exp) {
+            return exp.installments.map(inst => {
+                const isLate = !inst.paid && inst.dueDate < new Date().toISOString().substr(0, 10);
+                const btn = inst.paid 
+                    ? `<div class="flex gap-2">${inst.receipt ? `<a href="${inst.receipt}" target="_blank" class="p-1 bg-slate-700 rounded text-blue-400 border border-blue-900/50" title="Ver Comprovante"><i data-lucide="paperclip" class="w-3 h-3"></i></a>` : ''}<button onclick="triggerPayment('${exp.id}','${inst.id}', event)" class="text-[10px] font-bold text-green-400 border border-green-900 px-2 py-1 rounded">Pago</button></div>`
+                    : `<button onclick="triggerPayment('${exp.id}','${inst.id}', event)" class="text-[10px] font-bold text-white bg-blue-600 px-3 py-1 rounded">Pagar</button>`;
+                
+                return `
+                <div class="flex items-center justify-between p-2 rounded mb-1 ${inst.paid ? 'bg-green-900/10' : 'bg-slate-800/50'}">
+                    <div class="flex items-center gap-2">
+                        <span class="text-xs font-bold text-slate-500 w-5">${inst.number}</span>
+                        <div><p class="text-xs font-bold text-slate-300">${formatCurrency(inst.value)}</p><p class="text-[10px] ${isLate ? 'text-red-400' : 'text-slate-500'}">${formatDate(inst.dueDate)}</p></div>
+                    </div>
+                    ${btn}
+                </div>`;
+            }).join('');
+        }
+
+        function renderEditForm(exp) {
+            return `
+            <div class="bg-slate-900 rounded-xl shadow-sm border border-slate-800 border-l-4 border-l-blue-500 p-4">
+                <div class="space-y-3">
+                    <div><label class="text-xs font-bold text-slate-500 uppercase">Nome</label><input id="edit-desc-${exp.id}" type="text" value="${exp.description}" class="bg-slate-800 border border-slate-700 rounded p-2 text-sm font-bold w-full text-white"></div>
+                    <div class="grid grid-cols-3 gap-2">
+                        <div><label class="text-xs font-bold text-slate-500 uppercase">Total</label><input id="edit-total-${exp.id}" type="number" step="0.01" value="${exp.totalValue}" class="bg-slate-800 border border-slate-700 rounded p-2 text-sm w-full text-white"></div>
+                        <div><label class="text-xs font-bold text-slate-500 uppercase">Parcelas</label><select id="edit-count-${exp.id}" class="bg-slate-800 border border-slate-700 rounded p-2 text-sm w-full text-white">${[1,2,3,4,5,6,10,12,24,240].map(n => `<option value="${n}" ${exp.installments.length === n ? 'selected' : ''}>${n === 240 ? 'Fixa' : n + 'x'}</option>`).join('')}</select></div>
+                        <div><label class="text-xs font-bold text-slate-500 uppercase">Início</label><input id="edit-date-${exp.id}" type="date" value="${exp.installments[0]?.dueDate}" class="bg-slate-800 border border-slate-700 rounded p-2 text-sm w-full text-white [color-scheme:dark]"></div>
+                    </div>
+                    <div class="flex space-x-2 pt-2"><button onclick="saveEdit('${exp.id}')" class="flex-1 bg-green-700 text-white p-2 rounded flex items-center justify-center space-x-1"><i data-lucide="save" class="w-4 h-4"></i><span>Salvar</span></button><button onclick="cancelEdit()" class="flex-1 bg-slate-700 text-slate-300 p-2 rounded flex items-center justify-center space-x-1"><i data-lucide="x" class="w-4 h-4"></i><span>Cancelar</span></button></div>
+                </div>
+            </div>`;
+        }
+
+        function renderDashboard() { 
+            const today = new Date(); const currentMonth = today.getMonth(); const currentYear = today.getFullYear();
+            const monthName = today.toLocaleString('pt-BR', { month: 'long' });
+            document.getElementById('current-month-name').textContent = monthName.charAt(0).toUpperCase() + monthName.slice(1);
+            let stats = { monthTotal: 0, monthPaid: 0, monthPending: 0, overdue: 0 };
+            state.expenses.forEach(exp => {
+                exp.installments.forEach(inst => {
+                    const [y, m, d] = inst.dueDate.split('-').map(Number);
+                    if (!inst.paid && inst.dueDate < today.toISOString().substr(0,10)) stats.overdue += inst.value;
+                    if ((m-1) === currentMonth && y === currentYear) {
+                        stats.monthTotal += inst.value;
+                        if (inst.paid) stats.monthPaid += inst.value; else stats.monthPending += inst.value;
+                    }
+                });
+            });
+            document.getElementById('dash-month-total').textContent = formatCurrency(stats.monthTotal);
+            document.getElementById('dash-month-paid').textContent = formatCurrency(stats.monthPaid);
+            document.getElementById('dash-month-pending').textContent = formatCurrency(stats.monthPending);
+            document.getElementById('dash-progress-bar').style.width = stats.monthTotal ? `${(stats.monthPaid/stats.monthTotal)*100}%` : '0%';
+            document.getElementById('dash-card-pending').textContent = formatCurrency(stats.monthPending);
+            document.getElementById('dash-card-overdue').textContent = formatCurrency(stats.overdue);
+            const alertBox = document.getElementById('alert-box');
+            if (stats.overdue > 0) { alertBox.classList.remove('hidden'); document.getElementById('alert-value').textContent = formatCurrency(stats.overdue); } else alertBox.classList.add('hidden');
+        }
+
+        window.deleteExpense = async function(id) { 
+            if(event) event.stopPropagation();
+            if (confirm("Excluir conta?")) if(await removeExpenseData(id)) { state.expenses = state.expenses.filter(e => e.id != id); renderList(); renderDashboard(); } 
+        };
+
+        function formatCurrency(val) { return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val); }
+        function formatDate(dateStr) { if (!dateStr) return '-'; const [y, m, d] = dateStr.split('-'); return `${d}/${m}/${y}`; }
+    </script>
+</body>
+</html>
